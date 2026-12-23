@@ -1,0 +1,6 @@
+Vendor/
+FFmpegBuild/
+build/
+*.xcodeproj
+Support/Info.plist
+.DS_Store
