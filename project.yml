@@ -1,0 +1,68 @@
+name: SnoopTV
+options:
+  bundleIdPrefix: com.snoopytools
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+targets:
+  SnoopTV:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: Support/Assets.xcassets
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: SnoopTV
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Only needed if you add a playlist from a TV tuner or server on your own Wi-Fi.
+        # Keeps recordings and standby going with the phone locked or in another app
+        UIBackgroundModes: [audio]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Playlist
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.m3u-playlist, com.snoopytools.m3u8]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.snoopytools.m3u8
+            UTTypeDescription: M3U8 playlist
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [m3u8]
+              public.mime-type: [application/vnd.apple.mpegurl, application/x-mpegurl]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.snoopytools.snooptv
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Native/SnoopTV-Bridging-Header.h
+        # FFmpeg (copies streams into MP4, nothing else), built by CI into Vendor/ffmpeg-ios
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Vendor/ffmpeg-ios/include"]
+        LIBRARY_SEARCH_PATHS: ["$(SRCROOT)/Vendor/ffmpeg-ios/lib"]
+        OTHER_LDFLAGS: ["-lavformat", "-lavcodec", "-lswresample", "-lavutil", "-lz", "-lbz2", "-liconv"]
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_BITCODE: NO
+
+schemes:
+  SnoopTV:
+    build:
+      targets:
+        SnoopTV: all
