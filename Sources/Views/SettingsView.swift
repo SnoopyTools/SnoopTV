@@ -23,6 +23,10 @@ struct SettingsView: View {
                         Button { Task { await model.refreshPlaylists() } } label: { Label("Refresh all", systemImage: "arrow.clockwise") }
                     }
                     if let b = model.busy { HStack { ProgressView(); Text(b).foregroundStyle(.secondary) } }
+                } footer: {
+                    if model.playlists.contains(where: { $0.url != nil }) {
+                        Text("Lists from a link check themselves for new and changed channels once a day, whenever SnoopTV is opened.")
+                    }
                 }
                 Section {
                     Toggle("Hide re-streams on unnamed servers", isOn: $model.settings.hideUnnamed)

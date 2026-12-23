@@ -97,9 +97,9 @@ final class AppModel: ObservableObject {
 
     /// Returns true if it worked.
     @discardableResult
-    func addPlaylist(url: URL, name: String, isDirectory: Bool = false) async -> Bool {
-        busy = "Loading \(name)…"
-        defer { busy = nil }
+    func addPlaylist(url: URL, name: String, isDirectory: Bool = false, silent: Bool = false) async -> Bool {
+        if !silent { busy = "Loading \(name)…" }
+        defer { if !silent { busy = nil } }
         do {
             let (text, base) = try await download(url)
             var p = playlists.first { $0.url == url } ?? Playlist(name: name, url: url)
@@ -109,7 +109,11 @@ final class AppModel: ObservableObject {
             let single = text.contains("#EXT-X-TARGETDURATION") || text.contains("#EXT-X-STREAM-INF")
             store(p, try M3U.parse(text, playlistID: p.id, source: single ? url : base, name: name))
             return true
-        } catch { self.error = error.localizedDescription; return false }
+        } catch {
+            // A daily background check that fails isn't worth an alert: it'll try again tomorrow.
+            if !silent { self.error = error.localizedDescription }
+            return false
+        }
     }
 
     @discardableResult
@@ -132,6 +136,17 @@ final class AppModel: ObservableObject {
     func refreshPlaylists() async {
         for p in playlists {
             if let u = p.url { await addPlaylist(url: u, name: p.name, isDirectory: p.isDirectory) }
+        }
+    }
+
+    /// Catches up any playlist not checked in the last day. Runs quietly: a channel list going stale
+    /// shouldn't block the app the way a missing TV guide does.
+    func autoRefreshPlaylists() async {
+        let stale = playlists.filter { $0.url != nil && Date().timeIntervalSince($0.updated) > 24 * 3600 }
+        guard !stale.isEmpty else { return }
+        for p in stale {
+            guard let u = p.url else { continue }
+            await addPlaylist(url: u, name: p.name, isDirectory: p.isDirectory, silent: true)
         }
     }
 

@@ -16,9 +16,12 @@ struct SnoopTVApp: App {
                 .tint(Color.accent)
                 .onOpenURL { url in open(url) }
                 .onChange(of: phase) { _, p in
-                    if p == .active { Task { await model.refreshGuide() } }
+                    if p == .active { Task { await model.refreshGuide(); await model.autoRefreshPlaylists() } }
                 }
-                .task { await model.refreshGuide() }
+                .task {
+                    await model.refreshGuide()
+                    await model.autoRefreshPlaylists()
+                }
         }
     }
 
