@@ -1,0 +1,99 @@
+name: Try it in the simulator
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: brew install xcodegen ffmpeg
+
+      - name: Cache FFmpeg
+        id: ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: FFmpegBuild/ffmpeg-ios
+          key: snooptv-ffmpeg-sim-${{ env.FFMPEG_TAG }}-v1
+
+      - name: Build FFmpeg for the simulator
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          mkdir -p FFmpegBuild && cd FFmpegBuild
+          git clone -q --depth 1 -b "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git src
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          CC=$(xcrun --sdk iphonesimulator -f clang)
+          cd src
+          ./configure --prefix="$PWD/../ffmpeg-ios" \
+            --enable-cross-compile --target-os=darwin --arch=arm64 \
+            --cc="$CC" --sysroot="$SDK" \
+            --extra-cflags="-arch arm64 -target arm64-apple-ios17.0-simulator" \
+            --extra-ldflags="-arch arm64 -target arm64-apple-ios17.0-simulator" \
+            --enable-static --disable-shared --enable-pic \
+            --disable-programs --disable-doc --disable-debug \
+            --disable-everything --disable-network \
+            --disable-avdevice --disable-avfilter --disable-swscale \
+            --disable-audiotoolbox --disable-videotoolbox --disable-coreimage --disable-metal \
+            --disable-lzma --disable-xlib --disable-sdl2 \
+            --enable-protocol=file \
+            --enable-demuxer=mpegts,mov,aac,mp3,ac3,eac3 \
+            --enable-muxer=mp4,mov,ipod \
+            --enable-parser=h264,hevc,aac,aac_latm,ac3,mpegaudio,av1,vp9,opus \
+            --enable-decoder=h264,hevc,aac,aac_latm,mp3 \
+            --enable-bsf=aac_adtstoasc,extract_extradata,h264_mp4toannexb,hevc_mp4toannexb \
+            || { tail -40 ffbuild/config.log; exit 1; }
+          make -j "$(sysctl -n hw.ncpu)" > ../make.log 2>&1 || { tail -60 ../make.log; exit 1; }
+          make install > /dev/null
+          ls -la ../ffmpeg-ios/lib
+
+      - name: Link FFmpeg into Vendor
+        run: |
+          mkdir -p Vendor
+          rm -rf Vendor/ffmpeg-ios
+          cp -R FFmpegBuild/ffmpeg-ios Vendor/ffmpeg-ios
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          DEV=$(xcrun simctl list devices available | grep -oE "iPhone [^(]*Pro Max \([0-9A-F-]{36}\)" | tail -1 | grep -oE "[0-9A-F-]{36}")
+          echo "DEV=$DEV" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEV" || true
+          xcodebuild build-for-testing -project SnoopTV.xcodeproj -scheme SnoopTVFlow -destination "id=$DEV" \
+            -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | tee build.log | grep -E "error:|warning: .*Sources|BUILD|TEST BUILD" || { grep -n "error" build.log | head -40; exit 1; }
+
+      - name: Start the test channel and run
+        run: |
+          mkdir -p www && cd www
+          ffmpeg -loglevel error -re -f lavfi -i "testsrc2=s=1280x720:r=25" -f lavfi -i "sine=440:r=48000" -c:v libx264 -preset ultrafast -g 50 \
+            -pix_fmt yuv420p -c:a aac -f hls -hls_time 2 -hls_list_size 6 -hls_flags delete_segments+omit_endlist live.m3u8 &
+          python3 - <<'P'
+          import datetime as d
+          n=d.datetime.now(d.timezone.utc); f=lambda x:x.strftime('%Y%m%d%H%M%S +0000')
+          s=(n+d.timedelta(seconds=300)).replace(second=0)
+          p=lambda a,b,t:f'<programme channel="Test.Channel.uk" start="{f(a)}" stop="{f(b)}"><title>{t}</title><desc>About {t}.</desc></programme>'
+          open('guide.xml','w').write('<tv><channel id="Test.Channel.uk"><display-name>Test Channel</display-name></channel>'+p(n-d.timedelta(minutes=20),s,'On Now')+p(s,s+d.timedelta(minutes=30),'Scheduled Show')+'</tv>')
+          open('list.m3u8','w').write('#EXTM3U url-tvg="http://localhost:8765/guide.xml"\n#EXTINF:-1 tvg-id="TestChannel.uk" group-title="Tests",Test Channel (720p)\nhttp://localhost:8765/live.m3u8\n')
+          P
+          python3 -m http.server 8765 > /dev/null 2>&1 &
+          cd ..
+          xcodebuild test-without-building -project SnoopTV.xcodeproj -scheme SnoopTVFlow -destination "id=$DEV" \
+            -derivedDataPath build -resultBundlePath flow.xcresult 2>&1 | grep -E "error:|Test Case|\*\*" ; R=${PIPESTATUS[0]}
+          xcrun xcresulttool export attachments --path flow.xcresult --output-path shots || true
+          ls shots || true
+          exit $R
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots

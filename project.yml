@@ -61,8 +61,28 @@ targets:
         CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: NO
 
+  # Runs the app in the simulator (.github/workflows/check.yml). Not part of the IPA.
+  SnoopTVFlow:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/UI]
+    dependencies:
+      - target: SnoopTV
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.snoopytools.snooptv.flow
+        SWIFT_VERSION: "5.0"
+
 schemes:
   SnoopTV:
     build:
       targets:
         SnoopTV: all
+  SnoopTVFlow:
+    build:
+      targets:
+        SnoopTV: all
+        SnoopTVFlow: [test]
+    test:
+      targets: [SnoopTVFlow]
