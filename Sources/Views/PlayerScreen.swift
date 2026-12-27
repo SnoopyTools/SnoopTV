@@ -57,40 +57,56 @@ struct PlayerScreen: View {
     @State private var editing: Schedule?
     @State private var buffer: Recording?       // rewinding live TV plays from this
     @State private var switched = false
+    @State private var fullScreen = false
     let channel: Channel
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                VideoView(player: video.player)
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .background(.black)
-                    .overlay { status }
-                List {
-                    Section { controls }
-                    let list = model.programmes(channel).filter { $0.end > Date() }.prefix(30)
-                    if !list.isEmpty {
-                        Section("On this channel") {
-                            ForEach(Array(list)) { p in
-                                ProgrammeRow(programme: p, channel: channel) {
-                                    editing = model.schedule(for: p, on: channel) ?? model.newSchedule(channel, p)
+        Group {
+            if fullScreen {
+                ZStack(alignment: .topLeading) {
+                    Color.black.ignoresSafeArea()
+                    VideoView(player: video.player).ignoresSafeArea()
+                    status
+                    FullScreenButton(isOn: true) { setFullScreen(false) }
+                }
+            } else {
+                NavigationStack {
+                    VStack(spacing: 0) {
+                        VideoView(player: video.player)
+                            .aspectRatio(16 / 9, contentMode: .fit)
+                            .background(.black)
+                            .overlay { status }
+                            .overlay(alignment: .bottomTrailing) {
+                                FullScreenButton(isOn: false) { setFullScreen(true) }
+                            }
+                        List {
+                            Section { controls }
+                            let list = model.programmes(channel).filter { $0.end > Date() }.prefix(30)
+                            if !list.isEmpty {
+                                Section("On this channel") {
+                                    ForEach(Array(list)) { p in
+                                        ProgrammeRow(programme: p, channel: channel) {
+                                            editing = model.schedule(for: p, on: channel) ?? model.newSchedule(channel, p)
+                                        }
+                                    }
                                 }
+                            }
+                        }
+                    }
+                    .navigationTitle(channel.name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { model.toggleFavourite(channel) } label: {
+                                Label("Favourite", systemImage: model.favourites.contains(channel.id) ? "star.fill" : "star")
                             }
                         }
                     }
                 }
             }
-            .navigationTitle(channel.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { model.toggleFavourite(channel) } label: {
-                        Label("Favourite", systemImage: model.favourites.contains(channel.id) ? "star.fill" : "star")
-                    }
-                }
-            }
         }
+        .statusBar(hidden: fullScreen)
         .sheet(item: $editing) { ScheduleEditor(schedule: $0) }
         .onAppear {
             model.keepAlive.videoPlaying = true
@@ -99,6 +115,7 @@ struct PlayerScreen: View {
         .onDisappear {
             video.stop()
             model.keepAlive.videoPlaying = false
+            if fullScreen { Orientation.set(allow: .allButUpsideDown, andRotateTo: .portrait) }
             if let b = buffer, model.recordings.first(where: { $0.id == b.id })?.temporary == true { model.deleteRecording(b.id) }
         }
         .onChange(of: buffer.flatMap { live.stats[$0.id]?.pieces } ?? 0) { _, n in
@@ -109,6 +126,11 @@ struct PlayerScreen: View {
                 if let u = await LocalServer.shared.url(for: b.id) { video.play(u) }
             }
         }
+    }
+
+    private func setFullScreen(_ on: Bool) {
+        fullScreen = on
+        Orientation.set(allow: on ? .landscape : .allButUpsideDown, andRotateTo: on ? .landscapeRight : .portrait)
     }
 
     @ViewBuilder private var status: some View {
@@ -155,6 +177,7 @@ struct RecordingPlayer: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var video = PlayerModel()
+    @State private var fullScreen = false
     let recording: Recording
 
     var body: some View {
@@ -162,14 +185,20 @@ struct RecordingPlayer: View {
             Color.black.ignoresSafeArea()
             VideoView(player: video.player).ignoresSafeArea()
             if let p = video.problem { Text(p).padding().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if fullScreen { FullScreenButton(isOn: true) { setFullScreen(false) } }
         }
+        .statusBar(hidden: fullScreen)
         .safeAreaInset(edge: .top) {
-            HStack {
-                Button("Done") { dismiss() }
-                Spacer()
-                Text(recording.title).font(.subheadline).lineLimit(1)
+            if !fullScreen {
+                HStack {
+                    Button("Done") { dismiss() }
+                    Spacer()
+                    Text(recording.title).font(.subheadline).lineLimit(1)
+                    Spacer()
+                    FullScreenButton(isOn: false) { setFullScreen(true) }
+                }
+                .padding(.horizontal).padding(.vertical, 8).background(.black)
             }
-            .padding(.horizontal).padding(.vertical, 8).background(.black)
         }
         .task {
             model.keepAlive.videoPlaying = true
@@ -183,6 +212,29 @@ struct RecordingPlayer: View {
             if t.isFinite, t > 0 { model.setPosition(recording.id, t) }
             video.stop()
             model.keepAlive.videoPlaying = false
+            if fullScreen { Orientation.set(allow: .allButUpsideDown, andRotateTo: .portrait) }
         }
+    }
+
+    private func setFullScreen(_ on: Bool) {
+        fullScreen = on
+        Orientation.set(allow: on ? .landscape : .allButUpsideDown, andRotateTo: on ? .landscapeRight : .portrait)
+    }
+}
+
+/// Turns the screen sideways and fills it with the video, or undoes that.
+struct FullScreenButton: View {
+    let isOn: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(10)
+                .background(.black.opacity(0.55), in: Circle())
+        }
+        .padding(isOn ? 16 : 10)
+        .accessibilityLabel(isOn ? "Exit fullscreen" : "Fullscreen")
     }
 }
